@@ -1,0 +1,28 @@
+name: OTA update (preview)
+
+on:
+  push:
+    branches: ["dev"]
+
+concurrency:
+  group: ${{ workflow.filename }}-${{ github.ref }}
+  cancel_in_progress: true
+
+jobs:
+  update_android:
+    name: Publish preview update (Android)
+    type: update
+    environment: preview
+    params:
+      channel: preview
+      platform: android
+      message: "${{ github.event.head_commit.message }}"
+
+  update_ios:
+    name: Publish preview update (iOS)
+    type: update
+    environment: preview
+    params:
+      channel: preview
+      platform: ios
+      message: "${{ github.event.head_commit.message }}"
