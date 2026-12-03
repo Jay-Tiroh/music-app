@@ -1,7 +1,11 @@
-import type {
-  AudioBufferSourceNode,
-  AudioContext,
-  GainNode,
+import type { AppStateStatus } from "react-native";
+import { AppState } from "react-native";
+
+import {
+  AudioManager,
+  type AudioBufferSourceNode,
+  type AudioContext,
+  type GainNode,
 } from "react-native-audio-api";
 
 import type {
@@ -13,6 +17,13 @@ import type {
 import { getAudioContext, resumeAudioSession } from "./audioContext";
 import { bassMidiNote, voiceLeadChord } from "./chords";
 import { ensureLoopLoaded, getLoopBuffer, isLoopLoaded } from "./loopAudio";
+import {
+  hideMediaSession,
+  showMediaSession,
+  subscribeMediaControls,
+  unsubscribeMediaControls,
+  type MediaPlaybackState,
+} from "./mediaSession";
 import { scheduleMetronomeClick } from "./metronome";
 import {
   ensureSoundLoaded,
@@ -50,10 +61,13 @@ export interface ChordLooperOptions {
 }
 
 const LOOKAHEAD_MS = 25;
-const SCHEDULE_AHEAD_SECONDS = 0.35;
+const LIVE_LOOKAHEAD_SECONDS = 0.35;
+const BACKGROUND_LOOKAHEAD_SECONDS = 2.0;
 const START_DELAY_SECONDS = 0.08;
 /** Hard ceiling on live/scheduled voices; the oldest is stolen past this. */
 const MAX_ACTIVE_VOICES = 16;
+/** Larger cap while backgrounded, where the lookahead schedules further ahead. */
+const BACKGROUND_MAX_ACTIVE_VOICES = 64;
 
 /**
  * One precompiled grid step. Voice-leading, inversions and accents are computed
@@ -104,6 +118,11 @@ export class ChordLooper {
   private stopTimeout: ReturnType<typeof setTimeout> | null = null;
 
   private playing = false;
+  private paused = false;
+  private appState: string = AppState.currentState ?? "active";
+  private appStateSubscription: { remove: () => void } | null = null;
+  private interruptionSubscription: { remove: () => void } | null = null;
+  private mediaControlsReady = false;
 
   /**
    * One integer grid step is one denominator note (eighth in x/8, quarter in
@@ -144,10 +163,127 @@ export class ChordLooper {
     this.onStopped = options.onStopped;
   }
 
+  private attachAppState(): void {
+    this.appState = AppState.currentState ?? "active";
+    if (this.appStateSubscription) {
+      return;
+    }
+    this.appStateSubscription = AppState.addEventListener(
+      "change",
+      this.handleAppStateChange,
+    );
+  }
+
+  private detachAppState(): void {
+    this.appStateSubscription?.remove();
+    this.appStateSubscription = null;
+    this.appState = AppState.currentState ?? "active";
+  }
+
+  private handleAppStateChange = (next: AppStateStatus): void => {
+    this.appState = next;
+    if (this.playing && !this.paused) {
+      // Immediately fill the larger background horizon before the interval is
+      // throttled by the OS.
+      this.scheduleAhead();
+    }
+  };
+
+  private updateMediaSession(state: MediaPlaybackState): void {
+    const progression = this.getState().progression;
+    if (progression) {
+      void showMediaSession(progression, state);
+    }
+  }
+
+  private ensureMediaControls(): void {
+    if (this.mediaControlsReady) {
+      return;
+    }
+
+    subscribeMediaControls({
+      onPlay: () => {
+        if (!this.playing) {
+          return;
+        }
+        this.paused = false;
+        void resumeAudioSession().then(() => {
+          this.updateMediaSession("playing");
+          this.scheduleAhead();
+        });
+      },
+      onPause: () => {
+        if (!this.playing) {
+          return;
+        }
+        this.paused = true;
+        void this.ctx?.suspend().catch(() => {});
+        this.updateMediaSession("paused");
+      },
+      onStop: () => {
+        this.stopNow();
+      },
+    });
+    this.mediaControlsReady = true;
+  }
+
+  private ensureInterruptionObserver(): void {
+    if (this.interruptionSubscription) {
+      return;
+    }
+
+    this.interruptionSubscription = AudioManager.addSystemEventListener(
+      "interruption",
+      (event) => {
+        if (event.type === "began") {
+          this.paused = true;
+          void this.ctx?.suspend().catch(() => {});
+          this.updateMediaSession("paused");
+          return;
+        }
+
+        if (event.shouldResume) {
+          this.paused = false;
+          void resumeAudioSession().then(() => {
+            this.updateMediaSession("playing");
+            this.scheduleAhead();
+          });
+        } else {
+          this.stopNow();
+        }
+      },
+    );
+  }
+
+  private teardownMediaSession(): void {
+    unsubscribeMediaControls();
+    this.mediaControlsReady = false;
+    this.interruptionSubscription?.remove();
+    this.interruptionSubscription = null;
+    hideMediaSession();
+    this.detachAppState();
+
+    // iOS removes the Now Playing controls once the context is suspended. Check
+    // again on the next tick so an immediate restart is not suspended by a
+    // stale teardown.
+    const ctx = this.ctx;
+    queueMicrotask(() => {
+      if (!this.playing) {
+        void ctx?.suspend().catch(() => {});
+      }
+    });
+  }
+
   start(): void {
     if (this.playing) {
-      // A quantized stop may be pending; pressing play cancels it.
+      // A quantized stop may be pending; pressing play cancels it. If the user
+      // paused from the lock screen, this also resumes the suspended graph.
       this.stopBoundaryStep = null;
+      this.paused = false;
+      void resumeAudioSession().then(() => {
+        this.updateMediaSession("playing");
+        this.scheduleAhead();
+      });
       return;
     }
 
@@ -157,6 +293,7 @@ export class ChordLooper {
     void resumeAudioSession();
 
     this.playing = true;
+    this.paused = false;
     this.stopBoundaryStep = null;
     this.nextStepIndex = 0;
     this.gridAnchorStep = 0;
@@ -169,6 +306,11 @@ export class ChordLooper {
     this.loopKey = "";
     this.stopLoopSources(ctx.currentTime);
     this.clearStopTimeout();
+
+    this.attachAppState();
+    this.ensureMediaControls();
+    this.ensureInterruptionObserver();
+    this.updateMediaSession("playing");
 
     // Delay the first chord until the selected preset's samples and any
     // imported loop are decoded, so playback never starts silent or glitchy.
@@ -249,6 +391,7 @@ export class ChordLooper {
     this.lastSustainGroupStart = null;
     this.lastRhythmicAttackStep = null;
 
+    this.updateMediaSession("playing");
     this.timer = setInterval(this.scheduleAhead, LOOKAHEAD_MS);
     this.scheduleAhead();
   }
@@ -480,6 +623,11 @@ export class ChordLooper {
    * stop request bypass that and cut playback at once.
    */
   stop(immediate = false): void {
+    if (this.paused) {
+      this.stopNow();
+      return;
+    }
+
     if (
       !immediate &&
       this.playing &&
@@ -525,6 +673,7 @@ export class ChordLooper {
   /** Cut playback immediately and report that it stopped. */
   private stopNow(): void {
     this.playing = false;
+    this.paused = false;
     this.stopBoundaryStep = null;
     this.clearStopTimeout();
 
@@ -550,6 +699,7 @@ export class ChordLooper {
     this.lastScheduledLoopCycle = null;
     this.loopKey = "";
 
+    this.teardownMediaSession();
     this.onStopped?.();
   }
 
@@ -711,7 +861,7 @@ export class ChordLooper {
     const ctx = this.ctx;
     const master = this.master;
     const metronomeBus = this.metronomeBus;
-    if (!ctx || !master || !metronomeBus || !this.playing) {
+    if (!ctx || !master || !metronomeBus || !this.playing || this.paused) {
       return;
     }
 
@@ -765,6 +915,7 @@ export class ChordLooper {
       this.stepSeconds = stepSeconds;
       this.gridKey = gridKey;
       this.lastScheduledLoopCycle = null;
+      this.updateMediaSession(this.paused ? "paused" : "playing");
     }
 
     const now = ctx.currentTime;
@@ -790,7 +941,11 @@ export class ChordLooper {
       }
     }
 
-    const horizon = now + SCHEDULE_AHEAD_SECONDS;
+    const horizon =
+      now +
+      (this.appState === "active"
+        ? LIVE_LOOKAHEAD_SECONDS
+        : BACKGROUND_LOOKAHEAD_SECONDS);
 
     // Articulation follows the user's selected preset, even if the timbre falls
     // back to another loaded sound.
@@ -972,7 +1127,11 @@ export class ChordLooper {
    * tails can never pile up into an unbounded native audio graph.
    */
   private registerVoice(handle: VoiceHandle): void {
-    if (this.activeVoices.size >= MAX_ACTIVE_VOICES) {
+    const cap =
+      this.appState === "active"
+        ? MAX_ACTIVE_VOICES
+        : BACKGROUND_MAX_ACTIVE_VOICES;
+    if (this.activeVoices.size >= cap) {
       const oldest = this.activeVoices.values().next().value as
         VoiceHandle | undefined;
       if (oldest) {
@@ -1002,10 +1161,12 @@ export class ChordLooper {
     this.stopTimeout = setTimeout(() => {
       this.stopTimeout = null;
       this.playing = false;
+      this.paused = false;
       this.nextStepIndex = 0;
       this.lastSustainGroupStart = null;
       this.lastRhythmicAttackStep = null;
       this.activeVoices.clear();
+      this.teardownMediaSession();
       this.onStopped?.();
     }, remainingMs);
   }
@@ -1034,9 +1195,11 @@ export class ChordLooper {
     this.stopTimeout = setTimeout(() => {
       this.stopTimeout = null;
       this.playing = false;
+      this.paused = false;
       this.nextStepIndex = 0;
       this.lastSustainGroupStart = null;
       this.lastRhythmicAttackStep = null;
+      this.teardownMediaSession();
       this.onStopped?.();
     }, remainingMs + 30);
   }

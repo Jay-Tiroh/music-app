@@ -15,6 +15,10 @@ import { progressionRepository } from "@/core/storage/progressionRepository";
 import { createId, now } from "@/core/utils/id";
 import { clamp } from "@/core/utils/math";
 import type { ChordSlot, Quality } from "@/features/chords/types";
+import {
+  decodeAndCacheLoop,
+  loopFileExists,
+} from "@/features/loops/loopSession";
 import type { LoopFile, LoopLoadStatus } from "@/features/loops/types";
 
 import { DEFAULT_TIME_SIGNATURE } from "./timeSignature";
@@ -56,6 +60,18 @@ function withUpdate(
   patch: Partial<Progression>,
 ): Progression {
   return { ...progression, ...patch, updatedAt: now() };
+}
+
+/** Keep the persisted loop snapshot complete, defaulting legacy volume to 1. */
+function normalizeLoop(loop?: LoopFile | null): LoopFile | undefined {
+  if (!loop) {
+    return undefined;
+  }
+
+  return {
+    ...loop,
+    volume: clamp(loop.volume ?? 1, 0, 1),
+  };
 }
 
 interface ProgressionEditorState {
@@ -184,11 +200,14 @@ export const useProgressionStore = create<ProgressionEditorState>()(
       setLoopStatus: (loopStatus, loopError = null) =>
         set({ loopStatus, loopError }),
       setLoop: (loop) =>
-        set((state) => ({
-          progression: withUpdate(state.progression, { loop }),
-          loopStatus: loop ? "ready" : "idle",
-          loopError: null,
-        })),
+        set((state) => {
+          const normalized = normalizeLoop(loop);
+          return {
+            progression: withUpdate(state.progression, { loop: normalized }),
+            loopStatus: normalized ? "ready" : "idle",
+            loopError: null,
+          };
+        }),
       setActiveSlotIndex: (index) =>
         set((state) => ({
           activeSlotIndex: clamp(
@@ -317,14 +336,54 @@ export const useProgressionStore = create<ProgressionEditorState>()(
 
           return { progression: withUpdate(state.progression, { slots }) };
         }),
-      loadProgression: (progression) =>
+      loadProgression: (progression) => {
+        const loop = normalizeLoop(progression.loop);
+
+        if (loop && !loopFileExists(loop.uri)) {
+          set({
+            progression: { ...progression, loop: undefined, updatedAt: now() },
+            loadedId: progression.id,
+            activeSlotIndex: 0,
+            loopStatus: "error",
+            loopError: "Attached loop file was not found on device",
+          });
+          return;
+        }
+
         set({
-          progression: { ...progression, updatedAt: now() },
+          progression: { ...progression, loop, updatedAt: now() },
           loadedId: progression.id,
           activeSlotIndex: 0,
-          loopStatus: progression.loop ? "ready" : "idle",
+          loopStatus: loop ? "decoding" : "idle",
           loopError: null,
-        }),
+        });
+
+        if (!loop) {
+          return;
+        }
+
+        void decodeAndCacheLoop(loop).then((result) => {
+          const current = get();
+          if (current.progression.loop?.uri !== loop.uri) {
+            return;
+          }
+
+          if (result.ok) {
+            set({ loopStatus: "ready", loopError: null });
+            return;
+          }
+
+          set({
+            progression: {
+              ...current.progression,
+              loop: undefined,
+              updatedAt: now(),
+            },
+            loopStatus: "error",
+            loopError: result.message ?? "Could not load the attached loop",
+          });
+        });
+      },
       reset: () =>
         set({
           progression: createDefaultProgression(),
@@ -337,11 +396,13 @@ export const useProgressionStore = create<ProgressionEditorState>()(
         const state = get();
         const timestamp = now();
         const id = state.loadedId ?? createId("progression");
+        const loop = normalizeLoop(state.progression.loop);
         const saved: Progression = state.loadedId
-          ? { ...state.progression, id, updatedAt: timestamp }
+          ? { ...state.progression, id, loop, updatedAt: timestamp }
           : {
               ...state.progression,
               id,
+              loop,
               createdAt: timestamp,
               updatedAt: timestamp,
             };
@@ -361,6 +422,7 @@ export const useProgressionStore = create<ProgressionEditorState>()(
           ...current,
           id,
           name,
+          loop: normalizeLoop(current.loop),
           createdAt: timestamp,
           updatedAt: timestamp,
         };
@@ -399,7 +461,10 @@ export const useProgressionStore = create<ProgressionEditorState>()(
         return {
           ...current,
           ...saved,
-          progression: parsed.data,
+          progression: {
+            ...parsed.data,
+            loop: normalizeLoop(parsed.data.loop),
+          },
           loadedId: typeof saved.loadedId === "string" ? saved.loadedId : null,
           activeSlotIndex: clamp(
             Math.trunc(saved.activeSlotIndex ?? 0),

@@ -1,3 +1,5 @@
+import { Platform } from "react-native";
+
 import { AudioContext, AudioManager } from "react-native-audio-api";
 
 let context: AudioContext | null = null;
@@ -22,9 +24,20 @@ function configureSession(): void {
       category: "playback",
       mode: "default",
       options: ["mixWithOthers"],
+      notifyOthersOnDeactivation: true,
     },
     android: {},
   });
+
+  try {
+    // Android needs an explicit audio-focus request; iOS/other platforms use
+    // the session interruption observer.
+    AudioManager.observeAudioInterruptions(
+      Platform.OS === "android" ? "gain" : true,
+    );
+  } catch {
+    // Interruption observation is best-effort.
+  }
 }
 
 /** Lazily create and reuse a single AudioContext for the whole app. */

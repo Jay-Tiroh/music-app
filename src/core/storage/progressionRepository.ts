@@ -1,3 +1,5 @@
+import { File } from "expo-file-system";
+
 import type { Progression } from "@/features/progression/types";
 import { progressionSchema } from "@/features/progression/validation";
 
@@ -17,7 +19,12 @@ function decode(raw: string | undefined): Progression | undefined {
   try {
     const parsed: unknown = JSON.parse(raw);
     const result = progressionSchema.safeParse(parsed);
-    return result.success ? result.data : undefined;
+    if (!result.success) {
+      return undefined;
+    }
+
+    // `loop: null` is accepted for backward compatibility; normalize it away.
+    return { ...result.data, loop: result.data.loop ?? undefined };
   } catch {
     return undefined;
   }
@@ -27,7 +34,11 @@ export interface ProgressionRepository {
   getAll(): Promise<Progression[]>;
   getById(id: string): Promise<Progression | null>;
   save(progression: Progression): Promise<void>;
-  delete(id: string): Promise<void>;
+  /**
+   * Delete a saved progression. Its audio file is removed only when no other
+   * saved progression and no active draft reference the same URI.
+   */
+  delete(id: string, activeLoopUri?: string | null): Promise<void>;
 }
 
 export class MmkvProgressionRepository implements ProgressionRepository {
@@ -52,9 +63,28 @@ export class MmkvProgressionRepository implements ProgressionRepository {
     return Promise.resolve();
   }
 
-  delete(id: string): Promise<void> {
+  async delete(id: string, activeLoopUri?: string | null): Promise<void> {
+    const target = decode(appStorage.getString(keyFor(id)));
     appStorage.remove(keyFor(id));
-    return Promise.resolve();
+
+    const uri = target?.loop?.uri;
+    if (!uri || uri === activeLoopUri) {
+      return;
+    }
+
+    const remaining = await this.getAll();
+    if (remaining.some((progression) => progression.loop?.uri === uri)) {
+      return;
+    }
+
+    try {
+      const file = new File(uri);
+      if (file.exists) {
+        file.delete();
+      }
+    } catch {
+      // The file may already be gone or owned by another app.
+    }
   }
 }
 

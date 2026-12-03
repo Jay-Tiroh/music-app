@@ -6,7 +6,11 @@ import { router, useFocusEffect } from "expo-router";
 import { useCSSVariable } from "uniwind";
 
 import { progressionRepository } from "@/core/storage/progressionRepository";
-import { NOTE_NAMES_FLAT, NOTE_NAMES_SHARP, formatSemitone } from "@/features/chords/notation";
+import {
+  NOTE_NAMES_FLAT,
+  NOTE_NAMES_SHARP,
+  formatSemitone,
+} from "@/features/chords/notation";
 import { QUALITY_SUFFIX } from "@/features/chords/types";
 import { resetAuditionVoicing } from "@/features/playback/audition";
 import { useSettingsStore } from "@/features/settings/store";
@@ -65,10 +69,20 @@ function ProgressionRow({
           >
             {progression.name}
           </Text>
-          <Text className="text-xs text-muted">
-            {key} · {progression.bpm} BPM ·{" "}
-            {formatTimeSignature(progression.timeSignature)}
-          </Text>
+          <View className="flex-row items-center gap-1.5">
+            <Text className="text-xs text-muted">
+              {key} · {progression.bpm} BPM ·{" "}
+              {formatTimeSignature(progression.timeSignature)}
+            </Text>
+            {progression.loop ? (
+              <View className="flex-row items-center gap-0.5 rounded-full bg-primary/10 px-1.5 py-0.5">
+                <Ionicons name="musical-notes" size={10} color={iconColor} />
+                <Text className="text-[10px] font-medium text-primary">
+                  Loop
+                </Text>
+              </View>
+            ) : null}
+          </View>
         </View>
 
         <Pressable
@@ -129,7 +143,12 @@ export function SavedProgressionsList() {
         text: "Delete",
         style: "destructive",
         onPress: () => {
-          void progressionRepository.delete(progression.id).then(refresh);
+          void progressionRepository
+            .delete(
+              progression.id,
+              useProgressionStore.getState().progression.loop?.uri ?? null,
+            )
+            .then(refresh);
         },
       },
     ]);
@@ -146,9 +165,7 @@ export function SavedProgressionsList() {
         ) : null}
       </View>
 
-      {error ? (
-        <Text className="text-xs text-accent">{error}</Text>
-      ) : null}
+      {error ? <Text className="text-xs text-accent">{error}</Text> : null}
 
       {loading && progressions.length === 0 ? (
         <Text className="text-xs text-muted">Loading…</Text>

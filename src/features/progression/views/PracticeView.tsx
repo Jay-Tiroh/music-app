@@ -41,6 +41,7 @@ export function PracticeView() {
   const loopEnabled = useProgressionStore((state) => state.loopEnabled);
   const setLoopEnabled = useProgressionStore((state) => state.setLoopEnabled);
   const loopStatus = useProgressionStore((state) => state.loopStatus);
+  const loopError = useProgressionStore((state) => state.loopError);
   const setLoop = useProgressionStore((state) => state.setLoop);
   const setLoopStatus = useProgressionStore((state) => state.setLoopStatus);
   const metronomeEnabled = useProgressionStore(
@@ -83,7 +84,11 @@ export function PracticeView() {
     let active = true;
 
     if (!loop) {
-      setLoopStatus("idle");
+      // Preserve a missing-file notice set by loadProgression; only clear a
+      // stale idle/ready status when there is genuinely no loop.
+      if (useProgressionStore.getState().loopStatus !== "error") {
+        setLoopStatus("idle");
+      }
       return;
     }
 
@@ -224,6 +229,13 @@ export function PracticeView() {
             <Ionicons name="chevron-forward" size={14} color={plainIcon} />
           </View>
         </Pressable>
+
+        {loopError ? (
+          <View className="flex-row items-start gap-2 rounded-xl border border-accent/40 bg-accent/10 px-3 py-2">
+            <Ionicons name="alert-circle-outline" size={16} color={plainIcon} />
+            <Text className="flex-1 text-xs text-foreground">{loopError}</Text>
+          </View>
+        ) : null}
       </ScrollView>
 
       <TransportBar

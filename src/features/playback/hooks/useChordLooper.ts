@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import { AppState } from "react-native";
 
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 
@@ -81,6 +82,12 @@ export function useChordLooper(
 
     const loop = () => {
       if (!pollingRef.current) {
+        return;
+      }
+
+      // Do zero React/Zustand work while the app is backgrounded.
+      if (AppState.currentState !== "active") {
+        frameRef.current = requestAnimationFrame(loop);
         return;
       }
 
