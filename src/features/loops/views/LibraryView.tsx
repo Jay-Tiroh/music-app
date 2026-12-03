@@ -1,6 +1,6 @@
-import { ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from "react-native";
 
-import { LoopAudioCard } from '../components/LoopAudioCard';
+import { SavedProgressionsList } from "@/features/progression/components/SavedProgressionsList";
 
 export function LibraryView() {
   return (
@@ -11,21 +11,11 @@ export function LibraryView() {
       <View className="gap-1">
         <Text className="text-2xl font-bold text-foreground">Library</Text>
         <Text className="text-sm text-muted">
-          Saved progressions and loop audio will appear here.
+          Load a saved progression into Practice.
         </Text>
       </View>
 
-      <LoopAudioCard />
-
-      <View className="gap-1 rounded-2xl border border-border bg-surface p-4">
-        <Text className="text-sm font-semibold text-foreground">
-          Saved progressions
-        </Text>
-        <Text className="text-xs text-muted">
-          Nothing saved yet. Save a progression from the Practice tab to see it
-          here.
-        </Text>
-      </View>
+      <SavedProgressionsList />
     </ScrollView>
   );
 }

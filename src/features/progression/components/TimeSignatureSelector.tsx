@@ -1,7 +1,14 @@
-import { Pressable, Text, View } from 'react-native';
+import { useState } from "react";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
-import { formatTimeSignature, TIME_SIGNATURE_PRESETS } from '../timeSignature';
-import type { TimeSignature } from '../types';
+import { clamp } from "@/core/utils/math";
+
+import { formatTimeSignature, TIME_SIGNATURE_PRESETS } from "../timeSignature";
+import type { TimeSignature } from "../types";
+
+const MIN_BEATS_PER_BAR = 1;
+const MAX_BEATS_PER_BAR = 16;
+const BEAT_UNITS = [4, 8] as const;
 
 interface TimeSignatureSelectorProps {
   value: TimeSignature;
@@ -12,17 +19,58 @@ export function TimeSignatureSelector({
   value,
   onChange,
 }: TimeSignatureSelectorProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [draftUnit, setDraftUnit] = useState<4 | 8 | null>(null);
+  const [showCustom, setShowCustom] = useState(
+    () =>
+      !TIME_SIGNATURE_PRESETS.some(
+        (preset) =>
+          preset.beatsPerBar === value.beatsPerBar &&
+          preset.beatUnit === value.beatUnit,
+      ),
+  );
+
+  const readBeats = () => {
+    const parsed = Number.parseInt(draft ?? String(value.beatsPerBar), 10);
+    return Number.isFinite(parsed)
+      ? clamp(parsed, MIN_BEATS_PER_BAR, MAX_BEATS_PER_BAR)
+      : value.beatsPerBar;
+  };
+
+  const displayBeats = draft ?? String(value.beatsPerBar);
+  const displayUnit = draftUnit ?? value.beatUnit;
+  const preview = formatTimeSignature({
+    beatsPerBar: readBeats(),
+    beatUnit: displayUnit,
+  });
+
+  const clearDraft = () => {
+    setDraft(null);
+    setDraftUnit(null);
+  };
+
+  const applyCustom = () => {
+    const beats = readBeats();
+    const unit = draftUnit ?? value.beatUnit;
+    clearDraft();
+
+    if (beats !== value.beatsPerBar || unit !== value.beatUnit) {
+      onChange({ beatsPerBar: beats, beatUnit: unit });
+    }
+  };
+
   return (
     <View className="gap-2">
       <View className="flex-row items-center justify-between">
-        <Text className="text-sm font-semibold text-foreground">
-          Time signature
-        </Text>
-        <Text className="text-sm font-semibold text-primary">
-          {formatTimeSignature(value)}
-        </Text>
+        <Text className="text-xs font-semibold text-muted">Time</Text>
+        <Text className="text-sm font-semibold text-primary">{preview}</Text>
       </View>
-      <View className="flex-row flex-wrap gap-2">
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerClassName="gap-1.5"
+      >
         {TIME_SIGNATURE_PRESETS.map((preset) => {
           const label = formatTimeSignature(preset);
           const selected =
@@ -32,18 +80,24 @@ export function TimeSignatureSelector({
           return (
             <Pressable
               key={label}
-              onPress={() => onChange(preset)}
+              accessibilityState={{ selected }}
+              onPress={() => {
+                clearDraft();
+                setShowCustom(false);
+                onChange(preset);
+              }}
               className={
                 selected
-                  ? 'rounded-xl bg-primary px-3 py-2 active:opacity-80'
-                  : 'rounded-xl border border-border bg-background px-3 py-2 active:opacity-80'
+                  ? "rounded-lg bg-primary px-2.5 py-1.5 active:opacity-80"
+                  : "rounded-lg border border-border bg-background px-2.5 py-1.5 active:opacity-80"
               }
             >
               <Text
+                numberOfLines={1}
                 className={
                   selected
-                    ? 'text-sm font-semibold text-background'
-                    : 'text-sm text-foreground'
+                    ? "text-xs font-semibold text-background"
+                    : "text-xs text-foreground"
                 }
               >
                 {label}
@@ -51,7 +105,80 @@ export function TimeSignatureSelector({
             </Pressable>
           );
         })}
-      </View>
+
+        <Pressable
+          onPress={() => setShowCustom((visible) => !visible)}
+          className={
+            showCustom
+              ? "rounded-lg bg-primary px-2.5 py-1.5 active:opacity-80"
+              : "rounded-lg border border-border bg-background px-2.5 py-1.5 active:opacity-80"
+          }
+        >
+          <Text
+            className={
+              showCustom
+                ? "text-xs font-semibold text-background"
+                : "text-xs text-foreground"
+            }
+          >
+            Custom
+          </Text>
+        </Pressable>
+      </ScrollView>
+
+      {showCustom ? (
+        <View className="flex-row items-center gap-1.5">
+          <TextInput
+            value={displayBeats}
+            onChangeText={setDraft}
+            onSubmitEditing={applyCustom}
+            keyboardType="number-pad"
+            returnKeyType="done"
+            maxLength={2}
+            selectTextOnFocus
+            accessibilityLabel="Beats per bar"
+            className="w-12 rounded-lg border border-border bg-background px-2 py-1.5 text-center text-sm font-semibold text-foreground"
+          />
+          <Text className="text-xs text-muted">/</Text>
+
+          <View className="flex-row rounded-lg border border-border p-0.5">
+            {BEAT_UNITS.map((unit) => {
+              const selected = displayUnit === unit;
+
+              return (
+                <Pressable
+                  key={unit}
+                  onPress={() => setDraftUnit(unit)}
+                  accessibilityLabel={`Beat unit ${unit}`}
+                  accessibilityState={{ selected }}
+                  className={
+                    selected
+                      ? "rounded-md bg-primary px-2.5 py-1"
+                      : "rounded-md px-2.5 py-1"
+                  }
+                >
+                  <Text
+                    className={
+                      selected
+                        ? "text-xs font-semibold text-background"
+                        : "text-xs text-muted"
+                    }
+                  >
+                    {unit}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <Pressable
+            onPress={applyCustom}
+            className="rounded-lg bg-primary px-3 py-1.5 active:opacity-80"
+          >
+            <Text className="text-xs font-semibold text-background">Apply</Text>
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }

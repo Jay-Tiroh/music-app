@@ -32,6 +32,7 @@ const loopSchema = z.object({
   name: z.string().min(1),
   bars: z.number().int().positive(),
   durationSeconds: z.number().positive().optional(),
+  trimStartSeconds: z.number().nonnegative().optional(),
 });
 
 export const progressionSchema = z.object({

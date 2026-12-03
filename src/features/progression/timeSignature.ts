@@ -1,4 +1,4 @@
-import type { TimeSignature } from './types';
+import type { TimeSignature } from "./types";
 
 export const DEFAULT_TIME_SIGNATURE: TimeSignature = {
   beatsPerBar: 4,
@@ -12,6 +12,7 @@ export const TIME_SIGNATURE_PRESETS: readonly TimeSignature[] = [
   { beatsPerBar: 5, beatUnit: 4 },
   { beatsPerBar: 6, beatUnit: 8 },
   { beatsPerBar: 7, beatUnit: 8 },
+  { beatsPerBar: 9, beatUnit: 8 },
   { beatsPerBar: 12, beatUnit: 8 },
 ];
 
