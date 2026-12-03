@@ -1,0 +1,6 @@
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - "@babel/*"
+  - "@expo/*"
+  - "expo"
+  - "expo-*"
